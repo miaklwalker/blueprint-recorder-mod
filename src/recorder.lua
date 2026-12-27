@@ -1,0 +1,421 @@
+-- Turns what happens in the game into events. Hooks (hooks.lua) capture what they
+-- need at the moment of the action and schedule a finisher with rec.later(); finishers
+-- run in order once the game's event queue has settled, read the results (money,
+-- new shop cards, scores) and emit events. Nothing here changes game state.
+local cards = BPR.cards
+local store = BPR.store
+local json = BPR.json
+local rec = {}
+
+rec.cur = nil       -- the run being recorded
+rec.pending = {}    -- finishers waiting for the game to settle
+local SETTLE_TIMEOUT = 10
+
+local function now() return love.timer.getTime() end
+
+local function S(name) return G.STATES and G.STATES[name] end
+
+-- Time and ids -------------------------------------------------------------
+
+local clock_base = os.time()
+local clock_t0 = love.timer.getTime()
+function rec.now_ms()
+  return math.floor((clock_base + (love.timer.getTime() - clock_t0)) * 1000)
+end
+
+-- An RNG of our own, so the game's random state is never touched.
+local rng = love.math.newRandomGenerator(os.time(), math.floor(love.timer.getTime() * 1000000) % 2147483647)
+function rec.uuid4()
+  local hex = "0123456789abcdef"
+  local out = {}
+  local template = "xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx"
+  for i = 1, #template do
+    local c = template:sub(i, i)
+    if c == "x" then
+      local n = rng:random(0, 15)
+      out[i] = hex:sub(n + 1, n + 1)
+    elseif c == "y" then
+      local n = rng:random(8, 11)
+      out[i] = hex:sub(n + 1, n + 1)
+    else
+      out[i] = c
+    end
+  end
+  return table.concat(out)
+end
+
+-- Emitting -------------------------------------------------------------------
+
+function rec.recording()
+  return BPR.linked() and BPR.config.record and rec.cur ~= nil
+end
+
+function rec.emit(etype, fields)
+  local cur = rec.cur
+  if not cur or not BPR.linked() or not BPR.config.record then return end
+  local run = store.run(cur.id)
+  if not run then return end
+  local ev = {}
+  for k, v in pairs(fields or {}) do ev[k] = v end
+  ev.seq = run.nextSeq
+  ev.t = rec.now_ms()
+  ev.type = etype
+  run.nextSeq = run.nextSeq + 1
+  run.touched = os.time()
+  if etype == "run_start" then run.runStart = ev end
+  store.push(cur.id, ev)
+  if BPR.debug then BPR.log("event " .. ev.seq .. " " .. etype) end
+end
+
+-- Settling ---------------------------------------------------------------------
+
+function rec.settled()
+  if not G.E_MANAGER or not G.E_MANAGER.queues then return true end
+  for _, ev in ipairs(G.E_MANAGER.queues.base or {}) do
+    if ev.blocking then return false end
+  end
+  return true
+end
+
+-- Run fn once the game has settled and cond() holds (or after a timeout).
+-- Finishers run strictly in the order they were scheduled.
+function rec.later(fn, cond, label)
+  if not rec.cur then return end
+  rec.pending[#rec.pending + 1] = { fn = fn, cond = cond, at = now(), label = label, run = rec.cur }
+end
+
+local function run_pending()
+  if #rec.pending == 0 then return end
+  if not rec.settled() then
+    -- Give up waiting on a queue that never empties.
+    if now() - rec.pending[1].at < SETTLE_TIMEOUT then return end
+  end
+  while #rec.pending > 0 do
+    local p = rec.pending[1]
+    local ready = (not p.cond) or p.cond()
+    if not ready and now() - p.at < SETTLE_TIMEOUT then return end
+    table.remove(rec.pending, 1)
+    if p.run == rec.cur then
+      local ok, err = pcall(p.fn)
+      if not ok then BPR.log("recording " .. tostring(p.label) .. " failed: " .. tostring(err)) end
+    end
+  end
+end
+
+-- Deck tracking ----------------------------------------------------------------
+
+local function deck_map()
+  local m = {}
+  for _, c in ipairs(G.playing_cards or {}) do m[c] = cards.str(c) end
+  return m
+end
+
+local function has_joker(name)
+  for _, j in ipairs((G.jokers and G.jokers.cards) or {}) do
+    if j.ability and j.ability.name == name then return true end
+  end
+  return false
+end
+
+-- Compares the deck with what was last seen and emits the differences.
+-- ctx: { via = "Death", played = {card strings} }. Returns the set of new cards.
+function rec.checkpoint(ctx)
+  local cur = rec.cur
+  if not cur then return {} end
+  ctx = ctx or {}
+  local old = cur.deck or {}
+  local new = deck_map()
+  local created = {}
+  local removed = {}
+
+  for _, c in ipairs(G.playing_cards or {}) do
+    local before = old[c]
+    local after = new[c]
+    if before == nil then
+      created[c] = true
+      cur.created[c] = true
+      local change, via = "add", ctx.via
+      if via == "Cryptid" or via == "DNA" then change = "copy" end
+      if not via then
+        if ctx.played and has_joker("DNA") then
+          for _, s in ipairs(ctx.played) do
+            if s == after then change, via = "copy", "DNA" break end
+          end
+        end
+        if not via and c.config and c.config.center and c.config.center.key == "m_stone" and has_joker("Marble Joker") then
+          via = "Marble Joker"
+        elseif not via and c.seal and has_joker("Certificate") then
+          via = "Certificate"
+        end
+      end
+      rec.emit("deck_change", { change = change, card = after, result = after, via = via })
+    elseif before ~= after then
+      rec.emit("deck_change", { change = "modify", card = before, result = after, via = ctx.via })
+    end
+  end
+  for c, s in pairs(old) do
+    if new[c] == nil then removed[#removed + 1] = { card = c, str = s } end
+  end
+  if #removed > 0 then
+    table.sort(removed, function(a, b) return (a.card.sort_id or 0) < (b.card.sort_id or 0) end)
+    if cur.in_round then
+      local list, all_glass = {}, true
+      for _, r in ipairs(removed) do
+        list[#list + 1] = r.str
+        if not r.str:find(":glass") then all_glass = false end
+      end
+      local via = ctx.via
+      if not via and all_glass then via = "Glass" end
+      for i = 1, #list, 60 do
+        local part = {}
+        for j = i, math.min(#list, i + 59) do part[#part + 1] = list[j] end
+        rec.emit("destroy", { cards = part, via = via })
+      end
+    else
+      for _, r in ipairs(removed) do
+        rec.emit("deck_change", { change = "remove", card = r.str, via = ctx.via })
+      end
+    end
+  end
+  cur.deck = new
+  return created
+end
+
+-- Run lifecycle ----------------------------------------------------------------
+
+local STAKES = { "White Stake", "Red Stake", "Green Stake", "Black Stake", "Blue Stake",
+  "Purple Stake", "Orange Stake", "Gold Stake" }
+
+local function stake_name()
+  local n = G.GAME.stake or 1
+  local pool = G.P_CENTER_POOLS and G.P_CENTER_POOLS.Stake
+  local s = pool and pool[n]
+  if s and s.key and s.key:find("^stake_") and STAKES[n] then return STAKES[n] end
+  if s and s.name then return s.name end
+  return STAKES[n] or ("Stake " .. tostring(n))
+end
+
+local function joker_sig()
+  local ids = {}
+  for _, j in ipairs((G.jokers and G.jokers.cards) or {}) do ids[#ids + 1] = tostring(j.sort_id) end
+  return table.concat(ids, ",")
+end
+
+local function hand_set()
+  local s = {}
+  for _, c in ipairs((G.hand and G.hand.cards) or {}) do s[c] = true end
+  return s
+end
+
+local function new_cur(id)
+  return {
+    id = id,
+    in_round = false,
+    in_shop = false,
+    deck = {},
+    created = {},
+    hand = {},
+    jokers_sig = "",
+    eval_rows = {},
+    shop_items = {},
+    shop_packs = {},
+    pack_list = {},
+    played_count = 0,
+    ended = false,
+  }
+end
+
+local function emit_run_start()
+  rec.emit("run_start", {
+    seed = cards.trunc(G.GAME.pseudorandom and G.GAME.pseudorandom.seed or ""),
+    deck = cards.trunc(G.GAME.selected_back and G.GAME.selected_back.name or "Red Deck"),
+    stake = stake_name(),
+    gameVersion = cards.trunc(G.VERSION or VERSION or "?"),
+    seeded = G.GAME.seeded and true or false,
+    modVersion = BPR.version,
+    money = G.GAME.dollars or 0,
+  })
+end
+
+-- Starts recording the current game as a new run.
+function rec.start_new(resumed)
+  local id = rec.uuid4()
+  G.GAME.bpr_run_id = id
+  store.new_run(id)
+  rec.cur = new_cur(id)
+  rec.pending = {}
+  local cur = rec.cur
+  rec.later(function()
+    emit_run_start()
+    cur.deck = deck_map()
+    cur.jokers_sig = joker_sig()
+    if resumed then
+      -- Picked up part way: take the game as it stands.
+      cur.in_shop = G.STATE == S("SHOP")
+      cur.in_round = G.GAME.facing_blind and true or false
+      cur.hand = hand_set()
+    end
+  end, nil, "run_start")
+end
+
+-- Game:start_run has just run (a new run, or a saved one continued).
+function rec.on_start_run(args)
+  rec.pending = {}
+  rec.cur = nil
+  local saved = args and args.savetext
+  if saved then
+    local id = G.GAME.bpr_run_id
+    local run = id and store.run(id)
+    if run then
+      rec.cur = new_cur(id)
+      local cur = rec.cur
+      run.touched = os.time()
+      rec.later(function()
+        cur.deck = deck_map()
+        cur.hand = hand_set()
+        cur.jokers_sig = joker_sig()
+        cur.in_shop = G.STATE == S("SHOP")
+        cur.in_round = G.GAME.facing_blind and true or false
+      end, nil, "resume")
+      return
+    end
+    if BPR.linked() and BPR.config.record then rec.start_new(true) end
+    return
+  end
+  G.GAME.bpr_run_id = nil
+  if BPR.linked() and BPR.config.record then rec.start_new(false) end
+end
+
+-- Recording was switched on or the game was linked during a run.
+function rec.ensure_started()
+  if rec.cur or not G.GAME or G.STAGE ~= (G.STAGES and G.STAGES.RUN) then return end
+  if not (BPR.linked() and BPR.config.record) then return end
+  if G.STATE == S("GAME_OVER") then return end
+  rec.start_new(true)
+end
+
+function rec.on_menu()
+  rec.cur = nil
+  rec.pending = {}
+end
+
+-- Watching state ---------------------------------------------------------------
+
+rec.prev_state = nil
+local jokers_changed_at = nil
+
+local function on_state_change(from, to)
+  local cur = rec.cur
+  if not cur then return end
+  if to == S("HAND_PLAYED") then
+    cur.played_count = cur.played_count + 1
+  elseif to == S("SELECTING_HAND") then
+    if cur.pending_blind then
+      local b = cur.pending_blind
+      cur.pending_blind = nil
+      rec.later(function()
+        local blind = G.GAME.blind
+        local fields = {
+          ante = G.GAME.round_resets.ante,
+          blind = b.blind,
+          target = blind and blind.chips or 0,
+          hands = G.GAME.current_round.hands_left,
+          discards = G.GAME.current_round.discards_left,
+          handSize = G.hand and G.hand.config.card_limit or 0,
+          money = G.GAME.dollars,
+        }
+        if b.blind == "bossBlind" and blind and blind.name then fields.boss = cards.trunc(blind.name) end
+        rec.emit("blind_select", fields)
+        cur.in_round = true
+        rec.checkpoint({})
+        rec.emit("hand_dealt", { cards = cards.list(G.hand.cards, true) })
+        cur.hand = hand_set()
+        cur.created = {}
+      end, function() return G.STATE == S("SELECTING_HAND") end, "blind_select")
+    elseif cur.in_round then
+      rec.later(function()
+        rec.checkpoint({})
+        local drawn = {}
+        for _, c in ipairs(G.hand.cards) do
+          if not cur.hand[c] and not cur.created[c] then drawn[#drawn + 1] = c end
+        end
+        if #drawn > 0 then rec.emit("draw", { cards = cards.list(drawn, true) }) end
+        cur.hand = hand_set()
+        cur.created = {}
+      end, function() return G.STATE == S("SELECTING_HAND") end, "draw")
+    end
+  elseif to == S("GAME_OVER") then
+    rec.later(function()
+      if cur.ended then return end
+      rec.checkpoint({})
+      if cur.in_round then
+        rec.emit("round_end", { won = false, cashOut = json.array({}), money = G.GAME.dollars })
+        cur.in_round = false
+      end
+      rec.emit("run_end", { won = G.GAME.won and true or false, ante = G.GAME.round_resets.ante, round = G.GAME.round })
+      cur.ended = true
+    end, nil, "game_over")
+  elseif to == S("SHOP") and not cur.in_shop then
+    cur.in_shop = true
+    rec.later(function()
+      cur.shop_items = {}
+      for i, c in ipairs(G.shop_jokers.cards) do cur.shop_items[i] = c end
+      cur.shop_packs = {}
+      for i, c in ipairs(G.shop_booster.cards) do cur.shop_packs[i] = c end
+      rec.emit("shop_enter", {
+        ante = G.GAME.round_resets.ante,
+        money = G.GAME.dollars,
+        items = json.array(cards.items(G.shop_jokers.cards, true)),
+        vouchers = json.array(cards.items(G.shop_vouchers and G.shop_vouchers.cards or {}, true)),
+        packs = json.array(cards.items(G.shop_booster and G.shop_booster.cards or {}, true)),
+      })
+      rec.checkpoint({})
+    end, function()
+      return G.STATE == S("SHOP") and G.STATE_COMPLETE and G.shop_jokers and G.shop_booster
+    end, "shop_enter")
+  end
+end
+
+local function watch_jokers()
+  local cur = rec.cur
+  if not cur or cur.in_shop or not G.jokers or G.STATE == S("SHOP") then
+    jokers_changed_at = nil
+    return
+  end
+  local sig = joker_sig()
+  if sig == cur.jokers_sig then
+    jokers_changed_at = nil
+    return
+  end
+  jokers_changed_at = jokers_changed_at or now()
+  local dragging = G.CONTROLLER and G.CONTROLLER.dragging and G.CONTROLLER.dragging.target
+  if now() - jokers_changed_at > 1 and not dragging then
+    cur.jokers_sig = sig
+    jokers_changed_at = nil
+    rec.later(function()
+      cur.jokers_sig = joker_sig()
+      rec.emit("jokers", { jokers = json.array(cards.items(G.jokers.cards)) })
+    end, nil, "jokers")
+  end
+end
+
+function rec.update()
+  if G.STAGE ~= (G.STAGES and G.STAGES.RUN) then
+    if rec.cur then rec.on_menu() end
+    rec.prev_state = G.STATE
+    return
+  end
+  if G.STATE ~= rec.prev_state then
+    local from = rec.prev_state
+    rec.prev_state = G.STATE
+    local ok, err = pcall(on_state_change, from, G.STATE)
+    if not ok then BPR.log("state watch failed: " .. tostring(err)) end
+  end
+  if #rec.pending == 0 then
+    local ok, err = pcall(watch_jokers)
+    if not ok then BPR.log("joker watch failed: " .. tostring(err)) end
+  end
+  run_pending()
+end
+
+return rec

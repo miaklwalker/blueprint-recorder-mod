@@ -1,0 +1,14 @@
+{
+  "id": "BlueprintRecorder",
+  "name": "Blueprint Recorder",
+  "author": ["miaklwalker"],
+  "description": "Records your run and sends it to blueprintseedanalyzer.app as you play. Link it once with a code from the website. It only watches: it never changes the game.",
+  "prefix": "bpr",
+  "main_file": "main.lua",
+  "priority": 0,
+  "badge_colour": "2E6BD1",
+  "badge_text_colour": "FFFFFF",
+  "display_name": "Blueprint Recorder",
+  "version": "0.1.0",
+  "dependencies": ["Steamodded (>=1.~)"]
+}
