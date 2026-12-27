@@ -132,7 +132,6 @@ local font
 function ui.draw_badge()
   if not G or not G.STAGE then return end
   local status = ui.state.status
-  if not BPR.linked() and G.STAGE ~= G.STAGES.MAIN_MENU then return end
   font = font or love.graphics.newFont(13)
   local w, h = love.graphics.getDimensions()
   local label = "Blueprint: " .. status

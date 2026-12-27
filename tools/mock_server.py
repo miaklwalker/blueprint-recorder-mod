@@ -28,12 +28,13 @@ KEY = "bpr_mocktestkey0000000000000000"
 KEY_ID = "k_mock1"
 USER = {"name": "tester"}
 
-lock = threading.Lock()
+lock = threading.RLock()  # err() takes it again inside events()
 state = {
     "runs": {},  # clientRunId -> {"seq": n, "runId": str}
     "unlinked": False,
     "offline": False,
     "requests": 0,
+    "api_requests": 0,
     "events_stored": 0,
     "batches": 0,
     "errors": {},
@@ -86,6 +87,8 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         with lock:
             state["requests"] += 1
+            if self.path.startswith("/api/"):
+                state["api_requests"] += 1
         if self.path == "/api/recorder/me":
             if self.keyed():
                 self.reply(200, {"keyId": KEY_ID, "user": USER})
@@ -98,6 +101,8 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         with lock:
             state["requests"] += 1
+            if self.path.startswith("/api/"):
+                state["api_requests"] += 1
         raw = self.body()
         if self.path.startswith("/mock/"):
             flag = self.path[len("/mock/"):]

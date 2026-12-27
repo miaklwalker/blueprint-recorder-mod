@@ -298,16 +298,16 @@ function rec.start_new(resumed)
   rec.cur = new_cur(id)
   rec.pending = {}
   local cur = rec.cur
+  if resumed then
+    cur.in_shop = G.STATE == S("SHOP")
+    cur.in_round = G.GAME.facing_blind and true or false
+  end
+  rec.prev_state = G.STATE
   rec.later(function()
     emit_run_start()
     cur.deck = deck_map()
     cur.jokers_sig = joker_sig()
-    if resumed then
-      -- Picked up part way: take the game as it stands.
-      cur.in_shop = G.STATE == S("SHOP")
-      cur.in_round = G.GAME.facing_blind and true or false
-      cur.hand = hand_set()
-    end
+    if resumed then cur.hand = hand_set() end
   end, nil, "run_start")
 end
 
@@ -323,12 +323,14 @@ function rec.on_start_run(args)
       rec.cur = new_cur(id)
       local cur = rec.cur
       run.touched = os.time()
+      -- Already sent before the game closed: don't announce the shop or hand again.
+      cur.in_shop = G.STATE == S("SHOP")
+      cur.in_round = G.GAME.facing_blind and true or false
+      rec.prev_state = G.STATE
       rec.later(function()
         cur.deck = deck_map()
         cur.hand = hand_set()
         cur.jokers_sig = joker_sig()
-        cur.in_shop = G.STATE == S("SHOP")
-        cur.in_round = G.GAME.facing_blind and true or false
       end, nil, "resume")
       return
     end
