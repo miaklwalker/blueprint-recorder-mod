@@ -103,6 +103,16 @@ else
   BPR.check_link()
 end
 
+-- Testing aid: BPR_UI_SELFTEST=1 opens the settings page once on the main menu.
+local selftest = os.getenv("BPR_UI_SELFTEST") == "1"
+local function ui_selftest()
+  if not selftest or not G.STAGE or G.STAGE ~= G.STAGES.MAIN_MENU or not G.MAIN_MENU_UI then return end
+  selftest = false
+  SMODS.LAST_SELECTED_MOD_TAB = "config"
+  local ok, err = pcall(G.FUNCS["openModUI_" .. BPR.mod.id], {})
+  BPR.log("settings page self-test: " .. (ok and "opened" or ("failed: " .. tostring(err))))
+end
+
 local love_update = love.update
 love.update = function(dt, ...)
   local r = { love_update(dt, ...) }
@@ -111,6 +121,7 @@ love.update = function(dt, ...)
     BPR.net.update()
     BPR.store.update()
     BPR.ui.update()
+    ui_selftest()
   end)
   if not ok then BPR.log("update failed: " .. tostring(err)) end
   return unpack(r)

@@ -1,0 +1,58 @@
+# Blueprint Recorder
+
+A Steamodded mod that records your Balatro run and sends it to
+[blueprintseedanalyzer.app](https://blueprintseedanalyzer.app) as you play: the seed,
+blinds, every hand, discard and draw, shops, buys, packs, sells, uses and deck changes.
+It only watches. It never changes the game or its random numbers.
+
+The API it speaks is `docs/plans/recorder-api.md` in blueprint-rewrite.
+
+## Install
+
+1. Install [Steamodded](https://github.com/Steamodded/smods) (1.0 or later) and lovely.
+2. Copy this folder to `%APPDATA%\Balatro\Mods\BlueprintRecorder`.
+3. On the website, sign in and open **Link your game** to get a code.
+4. In Balatro: **Mods > Blueprint Recorder > Config**, type or paste the code, press **Link**.
+
+The badge in the bottom-left corner shows the status: Not linked, Linked as <name>,
+Recording, or Offline, N waiting.
+
+## Settings
+
+- **Link / Unlink**: swaps the code for a recorder key, stored only in
+  `%APPDATA%\Balatro\config\BlueprintRecorder.jkr`. Unlink forgets it here; revoke it
+  on the website to remove it there too.
+- **Record runs**: on or off.
+- **Server**: Production (`https://api.blueprintseedanalyzer.app`, the default), Test
+  (`https://api-dev.blueprintseedanalyzer.app`) or Local (`http://127.0.0.1:8787`).
+
+Events wait in `%APPDATA%\Balatro\BlueprintRecorder\queue.json` until the server has
+them, so nothing is lost when the game closes or the network drops.
+
+## Layout
+
+- `main.lua`: setup, linking, the update/draw/quit hooks.
+- `src/hooks.lua`: wraps the game's actions (select/skip blind, play, discard, buy,
+  use, sell, reroll, packs, cash out, shop exit, start run, win).
+- `src/recorder.lua`: run lifecycle, ordering of finishers, deck/hand/joker tracking.
+- `src/cards.lua`: Card strings and Item objects.
+- `src/net.lua`, `src/net_thread.lua`: the send queue and the background HTTP thread.
+- `src/store.lua`: queue and per-run counters on disk.
+- `src/ui.lua`: settings page and badge.
+
+## Testing
+
+Needs Python 3, balatrobot installed as a mod (JSON-RPC on port 12346).
+
+```sh
+python tools/mock_server.py --port 8799 --out tools/out/events.jsonl &   # stand-in server
+./tools/restart_game.sh            # starts Balatro pointed at the mock, links with BP-TEST-CODE
+python tools/drive_run.py          # scripted run on ECEM83FA, Red Deck, White Stake
+python tools/check_recording.py    # compares the recording with what the script did
+python tools/restart_test.py       # queue survives a killed game; continued run keeps its id
+python tools/unlink_test.py        # a 401 forgets the key and stops sending
+```
+
+Environment variables for testing only: `BPR_SERVER` (server for this session),
+`BPR_LINK_CODE` (redeem at start-up when not linked), `BPR_DEBUG=1` (log each event),
+`BPR_UI_SELFTEST=1` (open the settings page on the main menu).
