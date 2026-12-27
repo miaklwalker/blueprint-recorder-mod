@@ -21,6 +21,7 @@ local function wrap(tbl, name, before, after)
   end
   tbl[name] = function(...)
     local cap
+    if rec.cur then safe("flush", rec.flush) end
     if before and rec.cur then cap = safe(name, before, ...) end
     local r = { orig(...) }
     if after and rec.cur then safe(name, after, cap, r[1], ...) end
@@ -165,6 +166,7 @@ function hooks.install()
     if (G.GAME.current_round.free_rerolls or 0) > 0 then cost = 0 end
     local cur = rec.cur
     rec.later(function()
+      if not G.shop_jokers then return end
       cur.shop_items = {}
       for i, c in ipairs(G.shop_jokers.cards) do cur.shop_items[i] = c end
       rec.emit("reroll", { cost = cost, money = money(), items = cards.items(G.shop_jokers.cards, true) })
@@ -222,6 +224,7 @@ function hooks.install()
     local name = cap.item.name
     if cap.kind == "pack_open" then
       rec.later(function()
+        if not (G.pack_cards and G.pack_cards.cards) then return BPR.log("pack closed before it was recorded") end
         cur.pack_list = {}
         for i, c in ipairs(G.pack_cards.cards) do cur.pack_list[i] = c end
         cur.pack_name = name

@@ -77,23 +77,76 @@ function rec.settled()
   return true
 end
 
--- Run fn once the game has settled and cond() holds (or after a timeout).
--- Finishers run strictly in the order they were scheduled.
+-- A marker in the game's event queue: blockable (it waits for every blocking event
+-- queued before it) but not blocking (it holds back nothing queued after it), and it
+-- does nothing but set a flag. It re-queues itself a few times so events that the
+-- earlier ones queue in turn have finished too.
+local MARKER_PASSES = 3
+local function add_marker(p, pass)
+  if not (G.E_MANAGER and Event) then
+    p.ready = true
+    return
+  end
+  G.E_MANAGER:add_event(Event({
+    trigger = "immediate",
+    blocking = false,
+    blockable = true,
+    func = function()
+      if pass < MARKER_PASSES then add_marker(p, pass + 1) else p.ready = true end
+      return true
+    end,
+  }))
+end
+
+-- Run fn once what the game queued up to now has played out and cond() holds
+-- (or after a timeout). Finishers run strictly in the order they were scheduled.
 function rec.later(fn, cond, label)
   if not rec.cur then return end
-  rec.pending[#rec.pending + 1] = { fn = fn, cond = cond, at = now(), label = label, run = rec.cur }
+  local p = { fn = fn, cond = cond, at = now(), label = label, run = rec.cur, ready = false }
+  rec.pending[#rec.pending + 1] = p
+  add_marker(p, 1)
+end
+
+local last_dump = 0
+local function dump_queue()
+  if not BPR.debug or now() - last_dump < 3 then return end
+  last_dump = now()
+  local parts = {}
+  for name, q in pairs(G.E_MANAGER.queues) do
+    for i, ev in ipairs(q) do
+      if ev.blocking then
+        local info = debug.getinfo(ev.func, "S")
+        parts[#parts + 1] = name .. "#" .. i .. ":" .. tostring(ev.trigger) .. "@" .. tostring(info and info.short_src) .. ":" .. tostring(info and info.linedefined)
+      end
+    end
+  end
+  BPR.log("waiting on " .. tostring(rec.pending[1].label) .. " (marker " .. tostring(rec.pending[1].ready) .. "); blocking: " .. table.concat(parts, " | "))
+end
+
+-- A new action is starting, so the earlier ones are over: run the waiting finishers
+-- whose condition holds, in order, without waiting for their markers.
+function rec.flush()
+  while #rec.pending > 0 do
+    local p = rec.pending[1]
+    if p.cond and not p.cond() then return end
+    table.remove(rec.pending, 1)
+    if p.run == rec.cur then
+      local ok, err = pcall(p.fn)
+      if not ok then BPR.log("recording " .. tostring(p.label) .. " failed: " .. tostring(err)) end
+    end
+  end
 end
 
 local function run_pending()
-  if #rec.pending == 0 then return end
-  if not rec.settled() then
-    -- Give up waiting on a queue that never empties.
-    if now() - rec.pending[1].at < SETTLE_TIMEOUT then return end
-  end
   while #rec.pending > 0 do
     local p = rec.pending[1]
-    local ready = (not p.cond) or p.cond()
-    if not ready and now() - p.at < SETTLE_TIMEOUT then return end
+    local waited = now() - p.at
+    local ready = p.ready and ((not p.cond) or p.cond())
+    if not ready and waited < SETTLE_TIMEOUT then
+      if waited > 3 then pcall(dump_queue) end
+      return
+    end
+    if not ready then BPR.log("gave up waiting on " .. tostring(p.label)) end
     table.remove(rec.pending, 1)
     if p.run == rec.cur then
       local ok, err = pcall(p.fn)
@@ -358,6 +411,7 @@ local function on_state_change(from, to)
   elseif to == S("SHOP") and not cur.in_shop then
     cur.in_shop = true
     rec.later(function()
+      if not (G.shop_jokers and G.shop_booster) then return BPR.log("shop gone before it was recorded") end
       cur.shop_items = {}
       for i, c in ipairs(G.shop_jokers.cards) do cur.shop_items[i] = c end
       cur.shop_packs = {}
