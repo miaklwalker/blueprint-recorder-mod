@@ -455,6 +455,53 @@ local function watch_jokers()
   end
 end
 
+-- Everything held: jokers and consumables, with editions. Sent whenever it changes, so the
+-- site's inventory can go by the game when the two disagree (Purple Seal, 8 Ball, Perkeo...).
+local function held_sig()
+  local parts = {}
+  for _, area in ipairs({ G.jokers, G.consumeables }) do
+    for _, c in ipairs((area and area.cards) or {}) do
+      local ed = c.edition and (c.edition.type or "") or ""
+      parts[#parts + 1] = tostring(c.sort_id) .. ":" .. ed
+    end
+    parts[#parts + 1] = "|"
+  end
+  return table.concat(parts, ",")
+end
+
+local held_changed_at = nil
+local function watch_held()
+  local cur = rec.cur
+  if not cur or not G.jokers or not G.consumeables then
+    held_changed_at = nil
+    return
+  end
+  local sig = held_sig()
+  if cur.held_sig == nil then
+    -- First look this session: what's held now is the baseline, already sent with the run.
+    cur.held_sig = sig
+    return
+  end
+  if sig == cur.held_sig then
+    held_changed_at = nil
+    return
+  end
+  held_changed_at = held_changed_at or now()
+  local dragging = G.CONTROLLER and G.CONTROLLER.dragging and G.CONTROLLER.dragging.target
+  -- Settled for half a second, and not mid-drag: one event for a burst of changes.
+  if now() - held_changed_at > 0.5 and not dragging then
+    cur.held_sig = sig
+    held_changed_at = nil
+    rec.later(function()
+      cur.held_sig = held_sig()
+      rec.emit("held", {
+        jokers = json.array(cards.items(G.jokers.cards)),
+        consumables = json.array(cards.items(G.consumeables.cards)),
+      })
+    end, nil, "held")
+  end
+end
+
 function rec.update()
   if G.STAGE ~= (G.STAGES and G.STAGES.RUN) then
     if rec.cur then rec.on_menu() end
@@ -470,6 +517,10 @@ function rec.update()
   if #rec.pending == 0 then
     local ok, err = pcall(watch_jokers)
     if not ok then BPR.log("joker watch failed: " .. tostring(err)) end
+  end
+  if #rec.pending == 0 then
+    local ok, err = pcall(watch_held)
+    if not ok then BPR.log("held watch failed: " .. tostring(err)) end
   end
   run_pending()
 end
