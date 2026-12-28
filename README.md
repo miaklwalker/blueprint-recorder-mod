@@ -30,6 +30,13 @@ Each event carries `rt`: milliseconds the run has been on screen and not paused.
 in the run's save, so a continued run carries on from where it was saved. Leaderboard times
 use it.
 
+- It's measured with the high-resolution clock (`love.timer.getTime`), not the frame time
+  the game hands to mods, which Balatro smooths and caps at 0.1 s: a hitch, a save or a
+  frame rate under 10 would otherwise lose time.
+- An event that waits for the game's animations before it's sent (a played hand, the win
+  screen) also carries `at`: the game time of the action itself. Win, naneinf and ante
+  times use `at`, so a long scoring animation doesn't add to them.
+
 ## Settings
 
 - **Link / Unlink**: swaps the code for a recorder key, stored only in

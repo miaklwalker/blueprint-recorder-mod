@@ -48,10 +48,19 @@ end
 
 -- Milliseconds the run has been on screen and not paused. Kept in G.GAME, so it's in the
 -- save: a continued run carries on from where it was saved, as the game itself does.
-function rec.tick(dt)
+--
+-- Measured with the high-resolution clock, not the frame time the game passes to
+-- love.update: Balatro smooths that and caps it at 0.1 s (main.lua's dt_smooth), so a
+-- hitch, a save, or a frame rate under 10 would lose time. Each frame's real time counts
+-- toward the run when the frame ends in the run and not paused.
+local last_clock = nil
+function rec.tick()
+  local clock = love.timer.getTime()
+  local delta = last_clock and (clock - last_clock) or 0
+  last_clock = clock
   if G.STAGE ~= (G.STAGES and G.STAGES.RUN) or not G.GAME or G.SETTINGS.paused then return end
-  if type(dt) ~= "number" or dt ~= dt or dt < 0 then return end
-  G.GAME.bpr_time = (tonumber(G.GAME.bpr_time) or 0) + dt * 1000
+  if delta ~= delta or delta <= 0 then return end
+  G.GAME.bpr_time = (tonumber(G.GAME.bpr_time) or 0) + delta * 1000
 end
 
 function rec.game_time()
@@ -74,6 +83,8 @@ function rec.emit(etype, fields)
   ev.seq = run.nextSeq
   ev.t = rec.now_ms()
   ev.rt = rec.game_time()
+  -- When the action happened, if it was earlier than now (see rec.later).
+  if rec.action_rt and rec.action_rt < ev.rt then ev.at = rec.action_rt end
   ev.type = etype
   run.nextSeq = run.nextSeq + 1
   run.touched = os.time()
@@ -117,7 +128,9 @@ end
 -- (or after a timeout). Finishers run strictly in the order they were scheduled.
 function rec.later(fn, cond, label)
   if not rec.cur then return end
-  local p = { fn = fn, cond = cond, at = now(), label = label, run = rec.cur, ready = false }
+  -- `rt`: the game time of the action itself. The finisher runs once the game's animations
+  -- settle, seconds later for a big hand or the win screen; its events carry this as `at`.
+  local p = { fn = fn, cond = cond, at = now(), rt = rec.game_time(), label = label, run = rec.cur, ready = false }
   rec.pending[#rec.pending + 1] = p
   add_marker(p, 1)
 end
@@ -146,7 +159,9 @@ function rec.flush()
     if p.cond and not p.cond() then return end
     table.remove(rec.pending, 1)
     if p.run == rec.cur then
+      rec.action_rt = p.rt
       local ok, err = pcall(p.fn)
+      rec.action_rt = nil
       if not ok then BPR.log("recording " .. tostring(p.label) .. " failed: " .. tostring(err)) end
     end
   end
@@ -164,7 +179,9 @@ local function run_pending()
     if not ready then BPR.log("gave up waiting on " .. tostring(p.label)) end
     table.remove(rec.pending, 1)
     if p.run == rec.cur then
+      rec.action_rt = p.rt
       local ok, err = pcall(p.fn)
+      rec.action_rt = nil
       if not ok then BPR.log("recording " .. tostring(p.label) .. " failed: " .. tostring(err)) end
     end
   end

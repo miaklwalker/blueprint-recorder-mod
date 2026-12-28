@@ -118,7 +118,7 @@ local love_update = love.update
 love.update = function(dt, ...)
   local r = { love_update(dt, ...) }
   local ok, err = pcall(function()
-    BPR.rec.tick(dt)
+    BPR.rec.tick()
     BPR.rec.update()
     BPR.play.update()
     BPR.net.update()
