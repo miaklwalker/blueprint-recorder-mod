@@ -2,7 +2,7 @@
 BPR = {}
 BPR.mod = SMODS.current_mod
 BPR.path = SMODS.current_mod.path
-BPR.version = SMODS.current_mod.version or "0.1.0"
+BPR.version = SMODS.current_mod.version or "0.2.0"
 BPR.config = SMODS.current_mod.config
 BPR.DEFAULT_SERVER = "https://api.blueprintseedanalyzer.app"
 BPR.debug = os.getenv("BPR_DEBUG") == "1"
@@ -23,6 +23,7 @@ BPR.net = load("net")
 BPR.rec = load("recorder")
 BPR.hooks = load("hooks")
 BPR.ui = load("ui")
+BPR.play = load("play")
 
 for k, v in pairs({ key = "", key_id = "", user = "", server = BPR.DEFAULT_SERVER, record = true }) do
   if BPR.config[k] == nil then BPR.config[k] = v end
@@ -117,7 +118,9 @@ local love_update = love.update
 love.update = function(dt, ...)
   local r = { love_update(dt, ...) }
   local ok, err = pcall(function()
+    BPR.rec.tick(dt)
     BPR.rec.update()
+    BPR.play.update()
     BPR.net.update()
     BPR.store.update()
     BPR.ui.update()

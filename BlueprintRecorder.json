@@ -2,13 +2,13 @@
   "id": "BlueprintRecorder",
   "name": "Blueprint Recorder",
   "author": ["miaklwalker"],
-  "description": "Records your run and sends it to blueprintseedanalyzer.app as you play. Link it once with a code from the website. It only watches: it never changes the game.",
+  "description": "Records your run and sends it to blueprintseedanalyzer.app as you play, with its score and game time for leaderboards. Link it once with a code from the website. It never changes a run; Play this on the website can offer to start a seeded run, and it starts only if you press Start.",
   "prefix": "bpr",
   "main_file": "main.lua",
   "priority": 0,
   "badge_colour": "2E6BD1",
   "badge_text_colour": "FFFFFF",
   "display_name": "Blueprint Recorder",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "dependencies": ["Steamodded (>=1.~)"]
 }

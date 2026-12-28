@@ -44,6 +44,20 @@ function rec.uuid4()
   return table.concat(out)
 end
 
+-- Game time ------------------------------------------------------------------
+
+-- Milliseconds the run has been on screen and not paused. Kept in G.GAME, so it's in the
+-- save: a continued run carries on from where it was saved, as the game itself does.
+function rec.tick(dt)
+  if G.STAGE ~= (G.STAGES and G.STAGES.RUN) or not G.GAME or G.SETTINGS.paused then return end
+  if type(dt) ~= "number" or dt ~= dt or dt < 0 then return end
+  G.GAME.bpr_time = (tonumber(G.GAME.bpr_time) or 0) + dt * 1000
+end
+
+function rec.game_time()
+  return math.floor(tonumber(G.GAME and G.GAME.bpr_time) or 0)
+end
+
 -- Emitting -------------------------------------------------------------------
 
 function rec.recording()
@@ -59,6 +73,7 @@ function rec.emit(etype, fields)
   for k, v in pairs(fields or {}) do ev[k] = v end
   ev.seq = run.nextSeq
   ev.t = rec.now_ms()
+  ev.rt = rec.game_time()
   ev.type = etype
   run.nextSeq = run.nextSeq + 1
   run.touched = os.time()

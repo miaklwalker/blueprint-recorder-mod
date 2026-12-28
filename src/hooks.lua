@@ -97,12 +97,16 @@ function hooks.install()
     local want = cur.played_count + 1
     rec.later(function()
       local total = G.GAME.chips or 0
-      rec.emit("play", {
-        cards = played,
-        hand = cards.trunc(G.GAME.last_hand_played or "?"),
-        score = total - before,
-        total = total,
-      })
+      local fields = { cards = played, hand = cards.trunc(G.GAME.last_hand_played or "?") }
+      local score = cards.number(total) and cards.number(before) and (cards.number(total) - cards.number(before))
+      if cards.naninf(total) or cards.naninf(score) then
+        -- naninf: JSON has no number for it, so it's sent as a flag.
+        fields.naninf = true
+      elseif cards.finite(score) and cards.finite(cards.number(total)) then
+        fields.score = math.max(0, score)
+        fields.total = math.max(0, cards.number(total))
+      end
+      rec.emit("play", fields)
       rec.checkpoint({ played = played })
     end, function()
       return cur.played_count >= want and G.STATE ~= G.STATES.HAND_PLAYED and G.STATE ~= G.STATES.DRAW_TO_HAND

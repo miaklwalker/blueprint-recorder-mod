@@ -119,4 +119,23 @@ function cards.index_of(list, card)
   return nil
 end
 
+-- Scores --------------------------------------------------------------------
+
+-- A score as a plain number. Score mods can make it a table; read those through tostring.
+function cards.number(x)
+  if type(x) == "number" then return x end
+  if type(x) == "table" then return tonumber(tostring(x)) end
+  return nil
+end
+
+function cards.finite(x)
+  return type(x) == "number" and x == x and x ~= math.huge and x ~= -math.huge
+end
+
+-- What the game shows as naneinf: the score ran past what a number can hold.
+function cards.naninf(x)
+  if type(x) == "table" then return false end
+  return type(x) == "number" and not cards.finite(x)
+end
+
 return cards

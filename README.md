@@ -17,6 +17,19 @@ The API it speaks is `docs/plans/recorder-api.md` in blueprint-rewrite.
 The badge in the bottom-left corner shows the status: Not linked, Linked as <name>,
 Recording, or Offline, N waiting.
 
+## Play this
+
+On the website, **Play this** on a run, a seed or a leaderboard asks your linked game to
+start that seed, deck and stake. The mod checks for one every few seconds; the game shows
+it and starts it only if you press **Start**. Starting it leaves the run you're in, which
+continues from its last save.
+
+## Game time
+
+Each event carries `rt`: milliseconds the run has been on screen and not paused. It's kept
+in the run's save, so a continued run carries on from where it was saved. Leaderboard times
+use it.
+
 ## Settings
 
 - **Link / Unlink**: swaps the code for a recorder key, stored only in
@@ -55,4 +68,4 @@ python tools/unlink_test.py        # a 401 forgets the key and stops sending
 
 Environment variables for testing only: `BPR_SERVER` (server for this session),
 `BPR_LINK_CODE` (redeem at start-up when not linked), `BPR_DEBUG=1` (log each event),
-`BPR_UI_SELFTEST=1` (open the settings page on the main menu).
+`BPR_UI_SELFTEST=1` (open the settings page on the main menu), `BPR_PLAY_AUTOANSWER=start|decline` (press that button on a Play this offer).
