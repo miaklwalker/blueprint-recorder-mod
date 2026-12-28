@@ -5,7 +5,6 @@ ui.state = { code = "", status = "Not linked", message = "" }
 
 ui.SERVERS = {
   { label = "Production", url = "https://api.blueprintseedanalyzer.app" },
-  { label = "Test", url = "https://api-dev.blueprintseedanalyzer.app" },
   { label = "Local", url = "http://127.0.0.1:8787" },
 }
 

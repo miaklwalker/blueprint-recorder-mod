@@ -29,6 +29,19 @@ for k, v in pairs({ key = "", key_id = "", user = "", server = BPR.DEFAULT_SERVE
   if BPR.config[k] == nil then BPR.config[k] = v end
 end
 
+-- The test server is no longer offered: a game set to it moves to production and is
+-- linked again there, since its key only works on the test server.
+local OLD_TEST_SERVER = "https://api-dev.blueprintseedanalyzer.app"
+BPR.moved_from_test = BPR.config.server == OLD_TEST_SERVER
+if BPR.moved_from_test then
+  BPR.config.server = BPR.DEFAULT_SERVER
+  BPR.config.key = ""
+  BPR.config.key_id = ""
+  BPR.config.user = ""
+  SMODS.save_mod_config(BPR.mod)
+  BPR.ui.state.message = "Now on the live server: make a new link code to link this game again."
+end
+
 function BPR.save_config()
   SMODS.save_mod_config(BPR.mod)
 end

@@ -43,8 +43,9 @@ use it.
   `%APPDATA%\Balatro\config\BlueprintRecorder.jkr`. Unlink forgets it here; revoke it
   on the website to remove it there too.
 - **Record runs**: on or off.
-- **Server**: Production (`https://api.blueprintseedanalyzer.app`, the default), Test
-  (`https://api-dev.blueprintseedanalyzer.app`) or Local (`http://127.0.0.1:8787`).
+- **Server**: Production (`https://api.blueprintseedanalyzer.app`, the default) or Local
+  (`http://127.0.0.1:8787`). A game set to the old Test server moves to Production and
+  needs a new link code. `BPR_SERVER` still points one session at any server.
 
 Events wait in `%APPDATA%\Balatro\BlueprintRecorder\queue.json` until the server has
 them, so nothing is lost when the game closes or the network drops.
