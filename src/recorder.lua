@@ -187,6 +187,21 @@ local function run_pending()
   end
 end
 
+-- Leaving the run (to the menu, or into another run): whatever is still waiting on the
+-- game's animations is recorded now, so the end of a run is never lost. The win screen
+-- pauses the game, and a player who leaves it quickly would otherwise drop run_end.
+function rec.drain()
+  while #rec.pending > 0 do
+    local p = table.remove(rec.pending, 1)
+    if rec.cur and p.run == rec.cur then
+      rec.action_rt = p.rt
+      local ok, err = pcall(p.fn)
+      rec.action_rt = nil
+      if not ok then BPR.log("recording " .. tostring(p.label) .. " on leaving failed: " .. tostring(err)) end
+    end
+  end
+end
+
 -- Deck tracking ----------------------------------------------------------------
 
 local function deck_map()
@@ -382,6 +397,7 @@ function rec.ensure_started()
 end
 
 function rec.on_menu()
+  rec.drain()
   rec.cur = nil
   rec.pending = {}
 end

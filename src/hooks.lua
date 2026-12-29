@@ -53,6 +53,8 @@ function hooks.install()
   -- New run, or a saved run continued.
   local start_run = Game.start_run
   Game.start_run = function(self, args, ...)
+    -- The run being left, before the new one replaces G.GAME.
+    if rec.cur then safe("drain", rec.drain) end
     local r = { start_run(self, args, ...) }
     safe("start_run", rec.on_start_run, args)
     return unpack(r)
@@ -154,9 +156,12 @@ function hooks.install()
     if rec.cur then
       local cur = rec.cur
       safe("win_game", function()
+        -- Taken now: the win screen pauses the game, and if the player leaves it before it
+        -- settles, this is sent on the way out, when G.GAME may already be another run's.
+        local ante, round = G.GAME.round_resets.ante, G.GAME.round
         rec.later(function()
           if cur.ended then return end
-          rec.emit("run_end", { won = true, ante = G.GAME.round_resets.ante, round = G.GAME.round })
+          rec.emit("run_end", { won = true, ante = ante, round = round })
           cur.ended = true
         end, nil, "run_end")
       end)
