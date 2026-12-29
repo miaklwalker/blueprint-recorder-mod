@@ -88,7 +88,9 @@ function ui.install()
   G.FUNCS.bpr_paste = function(e)
     local clip = (G.F_LOCAL_CLIPBOARD and G.CLIPBOARD) or love.system.getClipboardText() or ""
     local code = clip:upper():gsub("[^A-Z0-9]", ""):sub(1, 12)
-    local box = e.UIBox and e.UIBox:get_UIE_by_ID("text_input")
+    -- Steamodded names the box by the id it was made with; plain Balatro calls every one
+    -- "text_input".
+    local box = e.UIBox and (e.UIBox:get_UIE_by_ID("bpr_code") or e.UIBox:get_UIE_by_ID("text_input"))
     if not box then
       ui.state.code = code
       return
